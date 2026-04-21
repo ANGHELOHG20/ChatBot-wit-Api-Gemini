@@ -93,9 +93,27 @@
             });
 
             const data = await res.json();
+            console.log(data);
 
-            // mensaje bot
-            agregarMensaje(data.respuesta, "bot");
+            if (data.tipo === "imagen") {
+                const chat = document.getElementById("chat");
+
+                const contenedor = document.createElement("div");
+                contenedor.classList.add("mensaje", "bot");
+
+                const img = document.createElement("img");
+                img.src = "data:image/png;base64," + data.imagen;
+                img.style.maxWidth = "100%";
+                img.style.borderRadius = "10px";
+
+                contenedor.appendChild(img);
+                chat.appendChild(contenedor);
+
+                chat.scrollTop = chat.scrollHeight;
+
+            } else if (data.tipo === "texto") {
+                agregarMensaje(data.respuesta, "bot");
+            }
         }
     </script>
 

@@ -1,7 +1,11 @@
+from urllib import response
+
 from fastapi import FastAPI
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from google import genai
+import requests
+import base64
 import os
 from dotenv import load_dotenv
 
@@ -15,10 +19,17 @@ collection = db["chats"]
 # .ENV
 load_dotenv()
 
+# Claves de API
 API_KEY = os.getenv("GEMINI_API_KEY")
+# Api generación de imágenes (HuggingFace)
+HF_TOKEN = os.getenv("HUGGINGFACE_TOKEN")
 
+# Validación de claves
 if not API_KEY:
     raise Exception("Falta GEMINI_API_KEY en el .env")
+
+if not HF_TOKEN:
+    raise Exception("Falta HUGGINGFACE_TOKEN en el .env")
 
 # CLIENTE GEMINI (NUEVO SDK)
 client = genai.Client(api_key=API_KEY)
@@ -69,15 +80,47 @@ def obtener_historial(user_id):
 @app.post("/chat")
 def chat_api(data: Mensaje):
 
-    user_id = "usuario1"  
+    user_id = "usuario1"
 
     try:
+        mensaje_usuario = data.mensaje.lower()
+        palabras_imagen = ["imagen", "foto", "dibuja", "genera"]
+        quiere_imagen = any(p in mensaje_usuario for p in palabras_imagen)
+
         # guardar mensaje usuario
         guardar_mensaje(user_id, "user", data.mensaje)
 
         # obtener historial
         mensajes = obtener_historial(user_id)
 
+        # Imagen (usando HuggingFace)
+
+        if quiere_imagen:
+            prompt = f"{data.mensaje}, comida peruana, alta calidad, estilo gourmet, iluminación profesional"
+
+            response = requests.post(
+                "https://api-inference.huggingface.co/models/stabilityai/stable-diffusion-2",
+                headers={"Authorization": f"Bearer {HF_TOKEN}"},
+                json={"inputs": prompt, "options": {"wait_for_model": True}},
+                timeout=120,
+            )
+
+            print(response.status_code)
+            print(response.text)
+
+            if response.status_code == 200:
+                content_type =response.headers.get("content-type", "")
+
+                if "image" in content_type:
+                    imagen_base64 = base64.b64encode(response.content).decode("utf-8")
+
+                    return {"tipo": "imagen", "imagen": imagen_base64}
+
+                print(response.text)
+
+            return {"tipo": "texto", "respuesta": "No pudimos generar la imagen."}
+
+        # Texto normal (respuesta del chatbot)
         contexto = """
 Eres un chatbot de restaurante peruano. Responde corto, claro y amable.
 
@@ -117,21 +160,20 @@ COMBINADOS:
 Responde SOLO usando este menú. Si preguntan algo fuera del menú, di que no está disponible.
 """
 
-        # Ahorra tokens
-        for m in mensajes[-10:]:  # solo últimos 10 mensajes
+        # Agregar últimos mensajes al contexto
+        for m in mensajes[-10:]:
             contexto += f"{m['rol']}: {m['texto']}\n"
 
-        # pedir a Gemini
         response = client.models.generate_content(
             model="models/gemini-2.5-flash", contents=contexto
+            #  model="models/gemini-2.0-flash", contents=contexto
         )
 
         respuesta = response.text
 
-        # guardar respuesta bot
         guardar_mensaje(user_id, "bot", respuesta)
 
-        return {"respuesta": respuesta}
+        return {"tipo": "texto", "respuesta": respuesta}
 
     except Exception as e:
         return {"error": str(e)}
